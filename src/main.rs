@@ -3,18 +3,24 @@
 #![feature(custom_test_frameworks)]
 #![test_runner(oxyd_os::test_runner)]
 #![reexport_test_harness_main = "test_main"]
-use oxyd_os::println;
-use core::panic::PanicInfo;
 use bootloader::{BootInfo, entry_point};
+use core::panic::PanicInfo;
+use oxyd_os::println;
 
 entry_point!(kernel_main);
 
 fn kernel_main(_boot_info: &'static BootInfo) -> ! {
     println!("Hello World{}", "!");
 
+    oxyd_os::init();
+
+    // invoke a breakpoint exception
+    x86_64::instructions::interrupts::int3();
+
     #[cfg(test)]
     test_main();
 
+    println!("It did not crash!");
     loop {}
 }
 
