@@ -18,7 +18,7 @@ fn kernel_main(_boot_info: &'static BootInfo) -> ! {
     test_main();
 
     println!("It did not crash!");
-    loop {}
+    oxyd_os::hlt_loop();
 }
 
 /// This function is called on panic.
@@ -26,7 +26,7 @@ fn kernel_main(_boot_info: &'static BootInfo) -> ! {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     println!("{}", info);
-    loop {}
+    oxyd_os::hlt_loop();
 }
 
 #[cfg(test)]
