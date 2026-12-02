@@ -14,9 +14,6 @@ fn kernel_main(_boot_info: &'static BootInfo) -> ! {
 
     oxyd_os::init();
 
-    // invoke a breakpoint exception
-    x86_64::instructions::interrupts::int3();
-
     #[cfg(test)]
     test_main();
 
