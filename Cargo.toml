@@ -1,42 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["kernel"]
+
 [package]
 name = "oxydOS"
 version = "0.1.0"
 edition = "2024"
 
-[lib]
-name = "oxyd_os"
-
 [dependencies]
-bootloader = { version = "0.9", features = ["map_physical_memory"]}
-spin = "0.12.3"
-x86_64 = "0.15.5"
-uart_16550 = "0.9.0"
-pic8259 = "0.11.0"
-pc-keyboard = "0.9.0"
-linked_list_allocator = "0.10.6"
-futures = { version = "0.3.34", default-features = false, features = ["alloc"] }
-crossbeam-queue = { version = "0.3.14", default-features = false, features = ["alloc"] }
+bootloader = "0.11.17"
+serde_json = "1"
 
-[[bin]]
-name = "oxydOS"
-test = false
-bench = false
+[build-dependencies]
+bootloader = "0.11.17"
+kernel = { path = "kernel", artifact = "bin", target = "x86_64-unknown-none" }
 
-[package.metadata.bootimage]
-test-timeout = 300          # (in seconds)
-test-args = [
-    "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04", "-serial", "stdio",
-    "-display", "none"
-]
-run-args = [
-    "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04", "-serial", "stdio"
-]
-test-success-exit-code = 33
+[profile.dev]
+panic = "abort"
 
-[[test]]
-name = "should_panic"
-harness = false
-
-[[test]]
-name = "stack_overflow"
-harness = false
+[profile.release]
+panic = "abort"

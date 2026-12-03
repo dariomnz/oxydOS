@@ -1,13 +1,12 @@
 [unstable]
-json-target-spec = true
-build-std-features = ["compiler-builtins-mem"]
-build-std = ["core", "compiler_builtins", "alloc"]
-
-[build]
-target = "x86_64-oxydOS.json"
+bindeps = true
 
 [target.'cfg(target_os = "none")']
-runner = "bootimage runner"
+runner = "cargo run --manifest-path ../Cargo.toml --quiet -- --test"
+
+[alias]
+build-kernel = "build --package kernel --target x86_64-unknown-none"
+test-kernel = "run -- --test-all"
 
 [future-incompat-report]
 frequency = "never"
