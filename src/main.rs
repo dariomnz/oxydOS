@@ -9,6 +9,9 @@ use core::panic::PanicInfo;
 use oxyd_os::println;
 use x86_64::VirtAddr;
 
+use oxyd_os::task::keyboard;
+use oxyd_os::task::{Task, executor::Executor};
+
 entry_point!(kernel_main);
 
 fn kernel_main(boot_info: &'static BootInfo) -> ! {
@@ -27,8 +30,9 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     #[cfg(test)]
     test_main();
 
-    println!("It did not crash!");
-    oxyd_os::hlt_loop();
+    let mut executor = Executor::new();
+    executor.spawn(Task::new(keyboard::print_keypresses()));
+    executor.run();
 }
 
 /// This function is called on panic.
