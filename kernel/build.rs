@@ -39,6 +39,37 @@ fn main() {
 
     fs::write(out_dir.join("entry.bin"), entry.to_le_bytes()).unwrap();
     fs::write(out_dir.join("user.bin"), &flat).unwrap();
+
+    let image = make_ramdisk(&flat, entry, "hello");
+    fs::write(out_dir.join("ramdisk.img"), &image).unwrap();
+}
+
+/// Pack the program into a tiny read-only OXYDFS01 ramdisk image.
+fn make_ramdisk(program: &[u8], entry: u64, name: &str) -> Vec<u8> {
+    const MAGIC: &[u8; 8] = b"OXYDFS01";
+    const NAME_SIZE: usize = 32;
+    const ENTRY_SIZE: usize = 64;
+    const FIRST_ENTRY: usize = 24;
+    const DATA_START: usize = 4096;
+
+    // Data area rounded up to a whole page.
+    let data_area = ((program.len() + 4095) / 4096) * 4096;
+    let mut image = vec![0u8; DATA_START + data_area];
+
+    // Superblock.
+    image[..8].copy_from_slice(MAGIC);
+    image[8..16].copy_from_slice(&1u64.to_le_bytes()); // one file
+    image[16..24].copy_from_slice(&entry.to_le_bytes()); // where _start is
+
+    // Single directory entry at offset 24.
+    let dir = &mut image[FIRST_ENTRY..FIRST_ENTRY + ENTRY_SIZE];
+    dir[..name.len()].copy_from_slice(name.as_bytes());
+    dir[NAME_SIZE..NAME_SIZE + 8].copy_from_slice(&(DATA_START as u64).to_le_bytes());
+    dir[NAME_SIZE + 8..NAME_SIZE + 16].copy_from_slice(&(program.len() as u64).to_le_bytes());
+
+    // File contents.
+    image[DATA_START..DATA_START + program.len()].copy_from_slice(program);
+    image
 }
 
 fn u16le(bytes: &[u8]) -> u16 {

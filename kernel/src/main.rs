@@ -5,8 +5,9 @@ use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
 use core::panic::PanicInfo;
 use oxyd_os::framebuffer;
-use oxyd_os::println;
+use oxyd_os::fs;
 use oxyd_os::user;
+use oxyd_os::{println, serial_println};
 use x86_64::VirtAddr;
 
 use oxyd_os::task::keyboard;
@@ -48,10 +49,16 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     allocator::init_heap(&mut mapper, &mut frame_allocator).expect("heap initialization failed");
 
-    user::setup_user_space(&mut mapper, &mut frame_allocator, user::USER_PROGRAM);
+    let image: &'static [u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ramdisk.img"));
+    let filesystem = fs::FileSystem::new(image).expect("invalid ramdisk image");
+    let program = filesystem
+        .read_file("hello")
+        .expect("file 'hello' not found on ramdisk");
+
+    user::setup_user_space(&mut mapper, &mut frame_allocator, program);
     unsafe {
         user::jump_to_user(
-            user::USER_CODE_START + user::USER_ENTRY_OFFSET,
+            user::USER_CODE_START + filesystem.entry_offset(),
             user::USER_STACK_TOP,
         );
     }
@@ -69,5 +76,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     println!("{}", info);
+    serial_println!("{}", info);
     oxyd_os::hlt_loop();
 }
