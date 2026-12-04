@@ -66,6 +66,28 @@ pub fn _print(args: fmt::Arguments) {
     });
 }
 
+/// Write raw bytes to the screen without adding a newline. Used by syscall 1
+/// so a program can print a prompt (`$ `) or echo a single keystroke.
+pub fn print_bytes(bytes: &[u8]) {
+    use x86_64::instructions::interrupts;
+
+    interrupts::without_interrupts(|| {
+        let mut guard = WRITER.lock();
+        if let Some(writer) = guard.as_mut() {
+            for &byte in bytes {
+                // User programs emit ASCII; ignore the rest rather than
+                // rendering a replacement glyph.
+                if byte < 0x80 {
+                    writer.write_char(byte as char);
+                }
+            }
+        } else {
+            drop(guard);
+            crate::serial::print_bytes(bytes);
+        }
+    });
+}
+
 /// Prints to the framebuffer.
 #[macro_export]
 macro_rules! print {
@@ -154,6 +176,17 @@ impl FrameBufferWriter {
         match c {
             '\n' => self.newline(),
             '\r' => self.x_pos = BORDER_PADDING,
+            '\x08' => {
+                // Backspace: step one cell back and erase the glyph there.
+                if self.x_pos >= BORDER_PADDING + CHAR_WIDTH {
+                    self.x_pos -= CHAR_WIDTH;
+                    for row in 0..CHAR_HEIGHT {
+                        for col in 0..CHAR_WIDTH {
+                            self.write_pixel(self.x_pos + col, self.y_pos + row, 0);
+                        }
+                    }
+                }
+            }
             c => {
                 if self.x_pos + CHAR_WIDTH + BORDER_PADDING > self.info.width {
                     self.newline();

@@ -1,13 +1,16 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
+use alloc::boxed::Box;
 use core::panic::PanicInfo;
 use oxyd_os::framebuffer;
 use oxyd_os::fs;
-use oxyd_os::user;
-use oxyd_os::{println, serial_println};
+use oxyd_os::process::{self, UserProgram};
+use oxyd_os::{QemuExitCode, exit_qemu, hlt_loop, println, serial_println};
 use x86_64::VirtAddr;
 
 use oxyd_os::task::keyboard;
@@ -51,23 +54,29 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     let image: &'static [u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ramdisk.img"));
     let filesystem = fs::FileSystem::new(image).expect("invalid ramdisk image");
-    let program = filesystem
-        .read_file("hello")
-        .expect("file 'hello' not found on ramdisk");
+    process::init(frame_allocator, filesystem, phys_mem_offset);
 
-    user::setup_user_space(&mut mapper, &mut frame_allocator, program);
-    unsafe {
-        user::jump_to_user(
-            user::USER_CODE_START + filesystem.entry_offset(),
-            user::USER_STACK_TOP,
-        );
-    }
-
-    // The user program called `exit` and control came back to the kernel, so
-    // resume the normal kernel work loop.
-    oxyd_os::serial_println!("back in kernel after user program exit");
+    // The kernel main loop stays exactly as in chapter 7. Only the spawned
+    // tasks change: the keyboard decoder and one program future.
     let mut executor = Executor::new();
-    executor.spawn(Task::new(keyboard::print_keypresses()));
+    executor.spawn(Task::new(keyboard::decode_keypresses()));
+    executor.spawn(Task::new(async {
+        let mut shell = Box::pin(UserProgram::new("shell", &[]));
+        let code = shell.as_mut().await;
+
+        // No child may outlive its parent: terminate the whole process tree
+        // before shutting the machine down.
+        shell.kill_tree();
+
+        serial_println!("shell exited with {}", code);
+        let status = if code == 0 {
+            QemuExitCode::Success
+        } else {
+            QemuExitCode::Failed
+        };
+        exit_qemu(status);
+        hlt_loop();
+    }));
     executor.run();
 }
 

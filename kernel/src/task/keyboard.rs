@@ -5,10 +5,12 @@ use core::{
 };
 
 static SCANCODE_QUEUE: Once<ArrayQueue<u8>> = Once::new();
+/// ASCII bytes decoded from the scancodes, ready for user programs to `read`.
+static INPUT_QUEUE: Once<ArrayQueue<u8>> = Once::new();
 
 pub(crate) fn add_scancode(scancode: u8) {
     if let Some(queue) = SCANCODE_QUEUE.get() {
-        if let Err(_) = queue.push(scancode) {
+        if queue.push(scancode).is_err() {
             println!("WARNING: scancode queue full; dropping keyboard input");
         } else {
             WAKER.wake();
@@ -18,6 +20,19 @@ pub(crate) fn add_scancode(scancode: u8) {
     }
 }
 
+/// Drain up to `buf.len()` decoded bytes. Returns the number actually read;
+/// `0` means no key has been pressed since the last call.
+pub fn read_input(buf: &mut [u8]) -> usize {
+    let Some(queue) = INPUT_QUEUE.get() else {
+        return 0;
+    };
+    let count = buf.len().min(queue.len());
+    for slot in buf.iter_mut().take(count) {
+        *slot = queue.pop().unwrap();
+    }
+    count
+}
+
 pub struct ScancodeStream {
     _private: (),
 }
@@ -25,6 +40,7 @@ pub struct ScancodeStream {
 impl ScancodeStream {
     pub fn new() -> Self {
         SCANCODE_QUEUE.call_once(|| ArrayQueue::new(100));
+        INPUT_QUEUE.call_once(|| ArrayQueue::new(128));
         ScancodeStream { _private: () }
     }
 }
@@ -50,7 +66,6 @@ impl Stream for ScancodeStream {
     }
 }
 
-use crate::print;
 use crossbeam_queue::ArrayQueue;
 use futures::{Stream, stream::StreamExt, task::AtomicWaker};
 use pc_keyboard::{DecodedKey, HandleControl, PS2Keyboard, ScancodeSet1, layouts};
@@ -58,7 +73,9 @@ use spin::once::Once;
 
 static WAKER: AtomicWaker = AtomicWaker::new();
 
-pub async fn print_keypresses() {
+/// Decode scancodes in the async task (not in the IRQ handler) and push the
+/// resulting ASCII bytes into `INPUT_QUEUE` for user programs.
+pub async fn decode_keypresses() {
     let mut scancodes = ScancodeStream::new();
     let mut keyboard = PS2Keyboard::new(
         ScancodeSet1::new(),
@@ -69,9 +86,8 @@ pub async fn print_keypresses() {
     while let Some(scancode) = scancodes.next().await {
         if let Ok(Some(key_event)) = keyboard.add_byte(scancode) {
             if let Some(key) = keyboard.process_keyevent(key_event) {
-                match key {
-                    DecodedKey::Unicode(character) => print!("{}", character),
-                    DecodedKey::RawKey(key) => print!("{:?}", key),
+                if let DecodedKey::Unicode(character) = key {
+                    let _ = INPUT_QUEUE.get().unwrap().push(character as u8);
                 }
             }
         }

@@ -2,3 +2,23 @@
 name = "user_program"
 version = "0.1.0"
 edition = "2024"
+
+[lib]
+name = "user_program"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hello"
+path = "src/bin/hello.rs"
+
+[[bin]]
+name = "shell"
+path = "src/bin/shell.rs"
+
+[[bin]]
+name = "cat"
+path = "src/bin/cat.rs"
+
+[[bin]]
+name = "ls"
+path = "src/bin/ls.rs"

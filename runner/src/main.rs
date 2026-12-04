@@ -286,7 +286,12 @@ fn run_image(image: &Path, display: bool) {
     command
         .arg("-drive")
         .arg(format!("format=raw,file={}", image.display()))
-        .args(["-serial", "stdio"]);
+        .args([
+            "-device",
+            "isa-debug-exit,iobase=0xf4,iosize=0x04",
+            "-serial",
+            "stdio",
+        ]);
 
     if !display {
         command.args(["-display", "none"]);
@@ -295,6 +300,10 @@ fn run_image(image: &Path, display: bool) {
     let status = command
         .status()
         .expect("failed to start qemu-system-x86_64");
+    // the guest uses isa-debug-exit, whose success code is not a shell "0"
+    if status.code() == Some(QEMU_SUCCESS) {
+        return;
+    }
     if !status.success() {
         exit(status.code().unwrap_or(1));
     }

@@ -1,6 +1,6 @@
 use crate::gdt;
 use crate::hlt_loop;
-use crate::{print, println};
+use crate::{println, serial_println};
 use spin::LazyLock;
 use x86_64::structures::idt::PageFaultErrorCode;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
@@ -9,13 +9,21 @@ pub static IDT: LazyLock<InterruptDescriptorTable> = LazyLock::new(|| {
     let mut idt = InterruptDescriptorTable::new();
     idt.breakpoint.set_handler_fn(breakpoint_handler);
     idt.page_fault.set_handler_fn(page_fault_handler);
+    idt.general_protection_fault.set_handler_fn(gpf_handler);
+    idt.invalid_opcode.set_handler_fn(invalid_opcode_handler);
     unsafe {
         idt.double_fault
             .set_handler_fn(double_fault_handler)
             .set_stack_index(gdt::DOUBLE_FAULT_IST_INDEX);
     }
-    idt[InterruptIndex::Timer.as_u8()].set_handler_fn(timer_interrupt_handler);
-    idt[InterruptIndex::Keyboard.as_u8()].set_handler_fn(keyboard_interrupt_handler);
+    unsafe {
+        idt[InterruptIndex::Timer.as_u8()]
+            .set_handler_fn(timer_interrupt_handler)
+            .set_stack_index(gdt::INTERRUPT_IST_INDEX);
+        idt[InterruptIndex::Keyboard.as_u8()]
+            .set_handler_fn(keyboard_interrupt_handler)
+            .set_stack_index(gdt::INTERRUPT_IST_INDEX);
+    }
     idt
 });
 
@@ -37,6 +45,20 @@ extern "x86-interrupt" fn page_fault_handler(
     println!("Accessed Address: {:?}", Cr2::read());
     println!("Error Code: {:?}", error_code);
     println!("{:#?}", stack_frame);
+    serial_println!("EXCEPTION: PAGE FAULT at {:?}: {:?}", Cr2::read(), error_code);
+    serial_println!("{:#?}", stack_frame);
+    hlt_loop();
+}
+
+extern "x86-interrupt" fn gpf_handler(stack_frame: InterruptStackFrame, error_code: u64) {
+    serial_println!("EXCEPTION: GENERAL PROTECTION FAULT {:#x}", error_code);
+    serial_println!("{:#?}", stack_frame);
+    hlt_loop();
+}
+
+extern "x86-interrupt" fn invalid_opcode_handler(stack_frame: InterruptStackFrame) {
+    serial_println!("EXCEPTION: INVALID OPCODE");
+    serial_println!("{:#?}", stack_frame);
     hlt_loop();
 }
 
@@ -48,7 +70,6 @@ extern "x86-interrupt" fn double_fault_handler(
 }
 
 extern "x86-interrupt" fn timer_interrupt_handler(_stack_frame: InterruptStackFrame) {
-    print!(".");
 
     unsafe {
         PICS.lock()

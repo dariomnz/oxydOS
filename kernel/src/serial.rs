@@ -7,6 +7,13 @@ pub static SERIAL1: LazyLock<Mutex<Uart16550Tty<PioBackend>>> = LazyLock::new(||
     })
 });
 
+/// Write bytes to the serial port without appending a newline. The UART
+/// handles `\n` and backspace the way a terminal expects.
+pub fn print_bytes(bytes: &[u8]) {
+    let text = core::str::from_utf8(bytes).unwrap_or("");
+    _print(format_args!("{}", text));
+}
+
 #[doc(hidden)]
 pub fn _print(args: ::core::fmt::Arguments) {
     use core::fmt::Write;
