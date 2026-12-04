@@ -39,7 +39,11 @@ cargo test-kernel
 
 ## Project layout
 
-- `src/` – host-side runner that creates the disk image and starts QEMU
+- `src/main.rs` – tiny launcher that forwards `cargo run` to the runner crate
+- `runner/` – actual host-side runner (separate crate, excluded from the
+  workspace) that creates the disk image and starts QEMU. Keeping it outside the
+  workspace avoids making rust-analyzer run the expensive `bootloader` build
+  script on every check.
 - `kernel/` – the actual `no_std` kernel
   - `src/framebuffer.rs` – text output on the bootloader's pixel framebuffer
   - `tests/` – integration tests that are booted as kernels

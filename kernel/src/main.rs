@@ -6,6 +6,7 @@ use bootloader_api::{BootInfo, entry_point};
 use core::panic::PanicInfo;
 use oxyd_os::framebuffer;
 use oxyd_os::println;
+use oxyd_os::user;
 use x86_64::VirtAddr;
 
 use oxyd_os::task::keyboard;
@@ -47,6 +48,17 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     allocator::init_heap(&mut mapper, &mut frame_allocator).expect("heap initialization failed");
 
+    user::setup_user_space(&mut mapper, &mut frame_allocator, user::USER_PROGRAM);
+    unsafe {
+        user::jump_to_user(
+            user::USER_CODE_START + user::USER_ENTRY_OFFSET,
+            user::USER_STACK_TOP,
+        );
+    }
+
+    // The user program called `exit` and control came back to the kernel, so
+    // resume the normal kernel work loop.
+    oxyd_os::serial_println!("back in kernel after user program exit");
     let mut executor = Executor::new();
     executor.spawn(Task::new(keyboard::print_keypresses()));
     executor.run();

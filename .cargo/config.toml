@@ -2,7 +2,7 @@
 bindeps = true
 
 [target.'cfg(target_os = "none")']
-runner = "cargo run --manifest-path ../Cargo.toml --quiet -- --test"
+runner = "cargo run --manifest-path ../runner/Cargo.toml --quiet -- --test"
 
 [alias]
 build-kernel = "build --package kernel --target x86_64-unknown-none"

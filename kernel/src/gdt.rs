@@ -33,22 +33,28 @@ pub static TSS: LazyLock<TaskStateSegment> = LazyLock::new(|| {
     tss
 });
 
-struct Selectors {
-    code_selector: SegmentSelector,
-    data_selector: SegmentSelector,
+pub struct Selectors {
+    pub code_selector: SegmentSelector,
+    pub data_selector: SegmentSelector,
+    pub user_data_selector: SegmentSelector,
+    pub user_code_selector: SegmentSelector,
     tss_selector: SegmentSelector,
 }
 
-static GDT: LazyLock<(GlobalDescriptorTable, Selectors)> = LazyLock::new(|| {
+pub static GDT: LazyLock<(GlobalDescriptorTable, Selectors)> = LazyLock::new(|| {
     let mut gdt = GlobalDescriptorTable::new();
     let code_selector = gdt.append(Descriptor::kernel_code_segment());
     let data_selector = gdt.append(Descriptor::kernel_data_segment());
+    let user_data_selector = gdt.append(Descriptor::user_data_segment());
+    let user_code_selector = gdt.append(Descriptor::user_code_segment());
     let tss_selector = gdt.append(Descriptor::tss_segment(&TSS));
     (
         gdt,
         Selectors {
             code_selector,
             data_selector,
+            user_data_selector,
+            user_code_selector,
             tss_selector,
         },
     )

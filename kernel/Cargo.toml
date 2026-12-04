@@ -6,6 +6,9 @@ edition = "2024"
 [lib]
 name = "oxyd_os"
 
+[build-dependencies]
+user_program = { path = "../user", artifact = "bin", target = "x86_64-unknown-none" }
+
 [dependencies]
 bootloader_api = "0.11.17"
 spin = "0.12.3"

@@ -11,7 +11,9 @@ pub mod gdt;
 pub mod interrupts;
 pub mod memory;
 pub mod serial;
+pub mod syscall;
 pub mod task;
+pub mod user;
 
 extern crate alloc;
 
@@ -22,6 +24,7 @@ pub fn init() {
     interrupts::init_idt();
     unsafe { interrupts::PICS.lock().initialize() };
     x86_64::instructions::interrupts::enable();
+    syscall::init();
 }
 
 pub fn hlt_loop() -> ! {

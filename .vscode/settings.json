@@ -1,0 +1,19 @@
+{
+  "rust-analyzer.cargo.allTargets": false,
+  "rust-analyzer.check.allTargets": false,
+  "rust-analyzer.cfg.setTest": false,
+  "rust-analyzer.cargo.target": "x86_64-unknown-none",
+  "rust-analyzer.files.exclude": ["**/target/**", "**/runner/target/**"],
+  "rust-analyzer.check.invocationStrategy": "once",
+  "rust-analyzer.cargo.buildScripts.invocationStrategy": "once",
+  "rust-analyzer.check.overrideCommand": [
+    "cargo",
+    "check",
+    "--workspace",
+    "--exclude",
+    "oxydOS",
+    "--target",
+    "x86_64-unknown-none",
+    "--message-format=json"
+  ]
+}
