@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use user_program::{ERROR, exec, exit, print, println, read};
+use user_program::{ERROR, exec, exit, print, println, read, wait};
 
 const MAX_LINE: usize = 128;
 const MAX_ARGS: usize = 8;
@@ -91,11 +91,14 @@ pub extern "C" fn _start(_argc: usize, _argv: *const *const u8) -> ! {
                 println!();
             }
             name => {
-                let code = exec(name, &argv[..argc]);
-                if code == ERROR {
+                let id = exec(name, &argv[..argc]);
+                if id == ERROR {
                     println!("command not found");
-                } else if code != 0 {
-                    println!("exit status: {}", code);
+                } else {
+                    let code = wait(id);
+                    if code != 0 {
+                        println!("exit status: {}", code);
+                    }
                 }
             }
         }

@@ -15,6 +15,7 @@ pub mod process;
 pub mod serial;
 pub mod syscall;
 pub mod task;
+pub mod timer;
 pub mod user;
 
 extern crate alloc;
@@ -25,6 +26,7 @@ pub fn init() {
     gdt::init();
     interrupts::init_idt();
     unsafe { interrupts::PICS.lock().initialize() };
+    timer::init();
     x86_64::instructions::interrupts::enable();
     syscall::init();
 }

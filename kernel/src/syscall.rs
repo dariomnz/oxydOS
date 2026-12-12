@@ -90,25 +90,32 @@ pub enum EventKind {
     Syscall = 0,
     Exited = 1,
     Exec = 2,
+    Wait = 3,
+    Sleep = 4,
 }
 
 #[derive(Clone, Copy)]
 pub struct SyscallEvent {
     pub kind: EventKind,
     pub number: usize,
+    /// Extra argument carried by the event (program id for `wait`,
+    /// milliseconds for `sleep`).
+    pub arg: usize,
     pub exit_code: usize,
 }
 
 static mut LAST_EVENT: SyscallEvent = SyscallEvent {
     kind: EventKind::Syscall,
     number: 0,
+    arg: 0,
     exit_code: 0,
 };
 
-fn set_event(kind: EventKind, number: usize, exit_code: usize) {
+fn set_event(kind: EventKind, number: usize, arg: usize, exit_code: usize) {
     let event = SyscallEvent {
         kind,
         number,
+        arg,
         exit_code,
     };
     unsafe { core::ptr::write_volatile(&raw mut LAST_EVENT, event) };
@@ -341,8 +348,9 @@ unsafe fn capture_exec_args(name_ptr: usize, name_len: usize, argv_ptr: usize) {
 #[unsafe(no_mangle)] // called by name from the naked stub
 pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -> usize {
     const ERROR: usize = usize::MAX;
-    // Ordinary syscalls just return a result; `exit` and `exec` override this.
-    set_event(EventKind::Syscall, number, 0);
+    // Ordinary syscalls just return a result; `exit`, `exec`, `wait` and
+    // `sleep` override this.
+    set_event(EventKind::Syscall, number, 0, 0);
 
     let Ok(syscall) = Syscall::try_from(number) else {
         return ERROR;
@@ -359,7 +367,7 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
 
         // exit(code)
         Syscall::Exit => {
-            set_event(EventKind::Exited, number, a);
+            set_event(EventKind::Exited, number, 0, a);
             0
         }
 
@@ -388,7 +396,19 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
         // exec(name_ptr, name_len, argv_ptr)
         Syscall::Exec => {
             unsafe { capture_exec_args(a, b, c) };
-            set_event(EventKind::Exec, number, 0);
+            set_event(EventKind::Exec, number, 0, 0);
+            ERROR
+        }
+
+        // wait(id)
+        Syscall::Wait => {
+            set_event(EventKind::Wait, number, a, 0);
+            ERROR
+        }
+
+        // sleep(milliseconds)
+        Syscall::Sleep => {
+            set_event(EventKind::Sleep, number, a, 0);
             ERROR
         }
 

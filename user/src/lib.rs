@@ -7,7 +7,7 @@
 //! kernel side of the ABI lives in `kernel/src/syscall.rs`.
 
 use common::Syscall;
-use core::{fmt, panic::PanicInfo};
+use core::{fmt, panic::PanicInfo, time::Duration};
 
 pub const ERROR: usize = usize::MAX;
 
@@ -71,10 +71,11 @@ pub fn list(buf: &mut [u8]) -> usize {
     unsafe { syscall(Syscall::List, buf.as_mut_ptr() as usize, buf.len(), 0) }
 }
 
-/// Run another program by name and wait for it, returning its exit code.
+/// Start another program by name without waiting for it.
 ///
-/// `argv` is turned into the C convention the kernel expects: a NULL-terminated
-/// array of pointers to NUL-terminated strings.
+/// Returns the new program's id, which can be passed to [`wait`], or `ERROR` if
+/// the program could not be started. `argv` is turned into the C convention the
+/// kernel expects: a NULL-terminated array of pointers to NUL-terminated strings.
 pub fn exec(name: &str, argv: &[&str]) -> usize {
     let mut pointers: [*const u8; 9] = [core::ptr::null(); 9];
     for (slot, arg) in pointers.iter_mut().zip(argv.iter()) {
@@ -88,6 +89,26 @@ pub fn exec(name: &str, argv: &[&str]) -> usize {
             pointers.as_ptr() as usize,
         )
     }
+}
+
+/// Wait for the program `id` (returned by [`exec`]) to exit and return its exit
+/// status, or `ERROR` if `id` is not a running child of this program.
+pub fn wait(id: usize) -> usize {
+    unsafe { syscall(Syscall::Wait, id, 0, 0) }
+}
+
+/// Suspend the calling process for at least `duration`.
+///
+/// The kernel timer runs at 100 Hz and rounds up, so the actual sleep can be up
+/// to 10 ms longer than requested.
+pub fn sleep(duration: Duration) {
+    let millis = duration.as_millis();
+    let millis = if millis == 0 && !duration.is_zero() {
+        1
+    } else {
+        millis.min(usize::MAX as u128) as usize
+    };
+    unsafe { syscall(Syscall::Sleep, millis, 0, 0) };
 }
 
 /// Turn a pointer to a NUL-terminated byte string into a `&str`.

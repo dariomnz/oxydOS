@@ -7,10 +7,13 @@
 use crate::fs::{File, FileSystem};
 use crate::memory::BootInfoFrameAllocator;
 use crate::syscall::{self, EventKind, MAX_EXEC_ARGC, SyscallEvent, UserContext};
+use crate::timer;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use core::cell::UnsafeCell;
 use core::future::Future;
 use core::pin::Pin;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll};
 use x86_64::VirtAddr;
 use x86_64::registers::control::Cr3;
@@ -217,22 +220,38 @@ pub fn resume(ctx: &UserContext) -> UserContext {
     syscall::take_context()
 }
 
+/// Identifier returned by `exec` and accepted by `wait`.
+pub type ProgramId = usize;
+
+fn next_program_id() -> ProgramId {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy)]
 enum State {
     NotStarted,
     InUser { ctx: UserContext },
-    InChild {
-        ctx: UserContext,
-        child: Pin<Box<UserProgram>>,
-    },
+    Waiting { ctx: UserContext, child: ProgramId },
+    Sleeping { ctx: UserContext, until: u64 },
 }
 
-/// One user program, polled by the executor. `exec` is implemented by nesting
-/// another `UserProgram` future inside this one — no changes to `Executor`.
+/// A program started by `exec`, together with its exit status once it finishes.
+struct Child {
+    program: Pin<Box<UserProgram>>,
+    status: Option<usize>,
+}
+
+/// One user program, polled by the executor. `exec` starts a detached child
+/// future; the parent keeps running and can later `wait` for it by id. Children
+/// are polled from their parent so no changes to `Executor` are needed.
 pub struct UserProgram {
+    id: ProgramId,
     name: &'static str,
     argv: [&'static str; MAX_EXEC_ARGC],
     argc: usize,
     state: State,
+    children: BTreeMap<ProgramId, Child>,
 }
 
 impl UserProgram {
@@ -241,10 +260,38 @@ impl UserProgram {
         let argc = argv.len().min(MAX_EXEC_ARGC);
         slots[..argc].copy_from_slice(&argv[..argc]);
         Self {
+            id: next_program_id(),
             name,
             argv: slots,
             argc,
             state: State::NotStarted,
+            children: BTreeMap::new(),
+        }
+    }
+
+    /// Poll every running child, recording the exit status of the ones that
+    /// finish. An exiting child takes its own descendants down with it.
+    fn poll_children(&mut self, cx: &mut Context<'_>) {
+        let name = self.name;
+        for (&id, child) in self.children.iter_mut() {
+            if child.status.is_some() {
+                continue;
+            }
+            if let Poll::Ready(code) = child.program.as_mut().poll(cx) {
+                crate::serial_println!("{}: child {} exited with {}", name, id, code);
+                child.program.as_mut().get_mut().kill_tree();
+                child.status = Some(code);
+            }
+        }
+    }
+
+    /// Remove a child that has already exited and return its status. Running or
+    /// unknown children yield `None`.
+    fn take_exited_child(&mut self, id: ProgramId) -> Option<usize> {
+        if self.children.get(&id)?.status.is_some() {
+            self.children.remove(&id).unwrap().status
+        } else {
+            None
         }
     }
 
@@ -261,22 +308,59 @@ impl UserProgram {
             EventKind::Exec => {
                 let name = syscall::exec_name();
                 let (args, argc) = syscall::exec_args();
+                let mut ctx = ctx;
                 match filesystem().read_file(name) {
                     Some(_) => {
-                        self.state = State::InChild {
-                            ctx,
-                            child: Box::pin(UserProgram::new(name, &args[..argc])),
-                        };
-                        // The child is polled on our next poll.
-                        cx.waker().wake_by_ref();
-                        Poll::Pending
+                        let child = UserProgram::new(name, &args[..argc]);
+                        let id = child.id;
+                        self.children.insert(
+                            id,
+                            Child {
+                                program: Box::pin(child),
+                                status: None,
+                            },
+                        );
+                        // Return the new program's id; the caller keeps running
+                        // and can wait for it later.
+                        ctx.rax = id as u64;
                     }
-                    None => {
-                        let mut ctx = ctx;
-                        ctx.rax = u64::MAX;
-                        self.resume(ctx, cx)
-                    }
+                    None => ctx.rax = u64::MAX,
                 }
+                self.resume(ctx, cx)
+            }
+
+            EventKind::Wait => {
+                let id = event.arg;
+                let mut ctx = ctx;
+                if let Some(code) = self.take_exited_child(id) {
+                    ctx.rax = code as u64;
+                    return self.resume(ctx, cx);
+                }
+                if self.children.contains_key(&id) {
+                    // Block until the child finishes. The child wakes us on its
+                    // next syscall (and on exit), so we do not self-wake here.
+                    self.state = State::Waiting { ctx, child: id };
+                    Poll::Pending
+                } else {
+                    ctx.rax = u64::MAX;
+                    self.resume(ctx, cx)
+                }
+            }
+
+            EventKind::Sleep => {
+                let now = timer::ticks();
+                let until = now.saturating_add(timer::ms_to_ticks(event.arg as u64));
+                let mut ctx = ctx;
+                if until <= now {
+                    // Zero-length sleep: return without blocking.
+                    ctx.rax = 0;
+                    return self.resume(ctx, cx);
+                }
+                self.state = State::Sleeping { ctx, until };
+                // The timer interrupt wakes us on the next tick. Since we do not
+                // self-wake here, the executor really sleeps until then.
+                timer::register_sleeper(cx.waker());
+                Poll::Pending
             }
 
             // Ordinary syscalls already carry their result in ctx.rax.
@@ -291,12 +375,19 @@ impl UserProgram {
         Poll::Pending
     }
 
-    /// Terminate this program and its whole subtree. Children are nested
-    /// futures, so replacing `InChild` drops every descendant recursively.
+    /// Terminate this program and its whole subtree. Dropping the children map
+    /// recursively drops every descendant, whose own `Drop` does the same.
     pub fn kill_tree(&mut self) {
-        if let State::InChild { child, .. } = &self.state {
-            crate::serial_println!("{}: terminating child {}", self.name, child.name);
+        let name = self.name;
+        for (&id, child) in self.children.iter() {
+            crate::serial_println!(
+                "{}: terminating child {} ({})",
+                name,
+                child.program.name,
+                id
+            );
         }
+        self.children.clear();
         self.state = State::NotStarted;
     }
 }
@@ -315,6 +406,40 @@ impl Future for UserProgram {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<usize> {
         let this = self.get_mut(); // UserProgram is Unpin
 
+        // Detached children make progress whenever their parent is polled. Any
+        // child that yields wakes this parent through `cx`, and a blocked
+        // `wait` below turns the recorded status into a normal syscall return.
+        this.poll_children(cx);
+
+        if let State::Waiting { child, .. } = this.state {
+            match this.take_exited_child(child) {
+                Some(code) => {
+                    let mut ctx = match this.state {
+                        State::Waiting { ctx, .. } => ctx,
+                        _ => unreachable!(),
+                    };
+                    ctx.rax = code as u64;
+                    this.state = State::InUser { ctx };
+                }
+                None => return Poll::Pending,
+            }
+        }
+
+        if let State::Sleeping { until, .. } = this.state {
+            if timer::ticks() >= until {
+                let mut ctx = match this.state {
+                    State::Sleeping { ctx, .. } => ctx,
+                    _ => unreachable!(),
+                };
+                ctx.rax = 0;
+                this.state = State::InUser { ctx };
+            } else {
+                // Re-register: `AtomicWaker::wake` consumes the waker each tick.
+                timer::register_sleeper(cx.waker());
+                return Poll::Pending;
+            }
+        }
+
         match &this.state {
             State::NotStarted => {
                 let (name, argv, argc) = (this.name, this.argv, this.argc);
@@ -331,32 +456,7 @@ impl Future for UserProgram {
                 let event = syscall::take_event();
                 this.handle_event(ctx, event, cx)
             }
-            State::InChild { .. } => {
-                // Poll the nested child without holding a borrow of `this`.
-                let code = match &mut this.state {
-                    State::InChild { child, .. } => match child.as_mut().poll(cx) {
-                        Poll::Ready(code) => Some(code),
-                        Poll::Pending => None,
-                    },
-                    _ => unreachable!(),
-                };
-                match code {
-                    None => Poll::Pending,
-                    Some(code) => {
-                        // The child exited: resume the parent with RAX = status.
-                        let parent = match &this.state {
-                            State::InChild { ctx, .. } => *ctx,
-                            _ => unreachable!(),
-                        };
-                        let mut parent = parent;
-                        parent.rax = code as u64;
-                        let ctx = resume(&parent);
-                        let event = syscall::take_event();
-                        this.state = State::InUser { ctx };
-                        this.handle_event(ctx, event, cx)
-                    }
-                }
-            }
+            State::Waiting { .. } | State::Sleeping { .. } => unreachable!(),
         }
     }
 }

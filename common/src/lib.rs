@@ -15,6 +15,8 @@ pub enum Syscall {
     Open = 5,
     Close = 6,
     List = 7,
+    Wait = 8,
+    Sleep = 9,
 }
 
 impl Syscall {
@@ -36,6 +38,8 @@ impl TryFrom<usize> for Syscall {
             5 => Ok(Self::Open),
             6 => Ok(Self::Close),
             7 => Ok(Self::List),
+            8 => Ok(Self::Wait),
+            9 => Ok(Self::Sleep),
             _ => Err(()),
         }
     }
