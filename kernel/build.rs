@@ -17,6 +17,10 @@ fn main() {
         .parent()
         .expect("kernel has no parent dir")
         .join("user");
+    let common_dir = manifest_dir
+        .parent()
+        .expect("kernel has no parent dir")
+        .join("common");
 
     // Absolute paths keep rust-analyzer from considering the build script
     // permanently dirty (a relative path is ambiguous between the package root
@@ -28,6 +32,14 @@ fn main() {
     println!(
         "cargo:rerun-if-changed={}",
         user_dir.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        common_dir.join("Cargo.toml").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        common_dir.join("src/lib.rs").display()
     );
     for source in [
         "src/lib.rs",

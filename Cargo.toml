@@ -5,7 +5,7 @@ edition = "2024"
 
 [workspace]
 resolver = "3"
-members = ["kernel", "user"]
+members = ["common", "kernel", "user"]
 # The host-side runner is deliberately not a workspace member: its `bootloader`
 # build script compiles the bootloader from source, and keeping it out of the
 # workspace stops rust-analyzer from running that expensive build on every check.

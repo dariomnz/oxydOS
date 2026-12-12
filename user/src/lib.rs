@@ -3,19 +3,11 @@
 //! Small user-space runtime shared by every program on the ramdisk.
 //!
 //! A program calls the helpers in this crate to talk to the kernel through the
-//! `syscall` instruction. The kernel side of the ABI lives in
-//! `kernel/src/syscall.rs`.
+//! `syscall` instruction. The syscall numbers live in the `common` crate; the
+//! kernel side of the ABI lives in `kernel/src/syscall.rs`.
 
+use common::Syscall;
 use core::{fmt, panic::PanicInfo};
-
-/// Syscall numbers — keep in sync with `kernel/src/syscall.rs`.
-pub const SYS_WRITE: usize = 1;
-pub const SYS_EXIT: usize = 2;
-pub const SYS_READ: usize = 3;
-pub const SYS_EXEC: usize = 4;
-pub const SYS_OPEN: usize = 5;
-pub const SYS_CLOSE: usize = 6;
-pub const SYS_LIST: usize = 7;
 
 pub const ERROR: usize = usize::MAX;
 
@@ -26,7 +18,8 @@ pub const ERROR: usize = usize::MAX;
 ///   RDI/RSI/RDX = arguments 1, 2, 3
 ///   RCX and R11 are destroyed by `syscall` and are declared as clobbers.
 #[inline(always)]
-pub unsafe fn syscall(number: usize, a: usize, b: usize, c: usize) -> usize {
+pub unsafe fn syscall(number: Syscall, a: usize, b: usize, c: usize) -> usize {
+    let number = number.number();
     let result: usize;
     unsafe {
         core::arch::asm!(
@@ -45,18 +38,18 @@ pub unsafe fn syscall(number: usize, a: usize, b: usize, c: usize) -> usize {
 
 /// Write exactly `bytes` to a file descriptor. fd 1 is the console.
 pub fn write(fd: usize, bytes: &[u8]) -> usize {
-    unsafe { syscall(SYS_WRITE, fd, bytes.as_ptr() as usize, bytes.len()) }
+    unsafe { syscall(Syscall::Write, fd, bytes.as_ptr() as usize, bytes.len()) }
 }
 
 /// Non-blocking read. Returns the number of bytes actually read; `0` means
 /// "nothing available right now" (the caller is expected to yield and retry).
 pub fn read(fd: usize, buf: &mut [u8]) -> usize {
-    unsafe { syscall(SYS_READ, fd, buf.as_mut_ptr() as usize, buf.len()) }
+    unsafe { syscall(Syscall::Read, fd, buf.as_mut_ptr() as usize, buf.len()) }
 }
 
 /// Leave the process for good.
 pub fn exit(code: usize) -> ! {
-    unsafe { syscall(SYS_EXIT, code, 0, 0) };
+    unsafe { syscall(Syscall::Exit, code, 0, 0) };
     // `exit` never returns, but the compiler needs a diverging tail.
     loop {
         core::hint::spin_loop();
@@ -65,17 +58,17 @@ pub fn exit(code: usize) -> ! {
 
 /// Open a ramdisk file by name. Returns a descriptor >= 1, or `ERROR`.
 pub fn open(name: &str) -> usize {
-    unsafe { syscall(SYS_OPEN, name.as_ptr() as usize, name.len(), 0) }
+    unsafe { syscall(Syscall::Open, name.as_ptr() as usize, name.len(), 0) }
 }
 
 /// Close a descriptor returned by `open`.
 pub fn close(fd: usize) -> usize {
-    unsafe { syscall(SYS_CLOSE, fd, 0, 0) }
+    unsafe { syscall(Syscall::Close, fd, 0, 0) }
 }
 
 /// Fill `buf` with NUL-separated ramdisk file names.
 pub fn list(buf: &mut [u8]) -> usize {
-    unsafe { syscall(SYS_LIST, buf.as_mut_ptr() as usize, buf.len(), 0) }
+    unsafe { syscall(Syscall::List, buf.as_mut_ptr() as usize, buf.len(), 0) }
 }
 
 /// Run another program by name and wait for it, returning its exit code.
@@ -89,7 +82,7 @@ pub fn exec(name: &str, argv: &[&str]) -> usize {
     }
     unsafe {
         syscall(
-            SYS_EXEC,
+            Syscall::Exec,
             name.as_ptr() as usize,
             name.len(),
             pointers.as_ptr() as usize,

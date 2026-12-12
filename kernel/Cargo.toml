@@ -10,6 +10,7 @@ name = "oxyd_os"
 user_program = { path = "../user", artifact = ["bin:hello", "bin:shell", "bin:cat", "bin:ls"], target = "x86_64-unknown-none" }
 
 [dependencies]
+common = { path = "../common" }
 bootloader_api = "0.11.17"
 spin = "0.12.3"
 x86_64 = "0.15.5"

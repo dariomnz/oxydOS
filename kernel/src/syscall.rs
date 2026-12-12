@@ -3,6 +3,7 @@ use crate::fs::File;
 use crate::gdt::GDT;
 use crate::serial;
 use crate::task::keyboard;
+use common::Syscall;
 use core::arch::naked_asm;
 use x86_64::PrivilegeLevel;
 use x86_64::VirtAddr;
@@ -343,9 +344,13 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
     // Ordinary syscalls just return a result; `exit` and `exec` override this.
     set_event(EventKind::Syscall, number, 0);
 
-    match number {
+    let Ok(syscall) = Syscall::try_from(number) else {
+        return ERROR;
+    };
+
+    match syscall {
         // write(fd, ptr, len)
-        1 => {
+        Syscall::Write => {
             let bytes = unsafe { core::slice::from_raw_parts(b as *const u8, c) };
             framebuffer::print_bytes(bytes);
             serial::print_bytes(bytes);
@@ -353,13 +358,13 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
         }
 
         // exit(code)
-        2 => {
+        Syscall::Exit => {
             set_event(EventKind::Exited, number, a);
             0
         }
 
         // read(fd, ptr, len)
-        3 => {
+        Syscall::Read => {
             let buf = unsafe { core::slice::from_raw_parts_mut(b as *mut u8, c) };
             if a == 0 {
                 return keyboard::read_input(buf);
@@ -381,14 +386,14 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
         }
 
         // exec(name_ptr, name_len, argv_ptr)
-        4 => {
+        Syscall::Exec => {
             unsafe { capture_exec_args(a, b, c) };
             set_event(EventKind::Exec, number, 0);
             ERROR
         }
 
         // open(name_ptr, name_len)
-        5 => {
+        Syscall::Open => {
             let raw = unsafe { core::slice::from_raw_parts(a as *const u8, b) };
             let Ok(name) = core::str::from_utf8(raw) else {
                 return ERROR;
@@ -407,7 +412,7 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
         }
 
         // close(fd)
-        6 => {
+        Syscall::Close => {
             if a < MAX_FDS {
                 FDS.lock()[a] = None;
             }
@@ -415,12 +420,9 @@ pub extern "C" fn syscall_handler(number: usize, a: usize, b: usize, c: usize) -
         }
 
         // list(ptr, len)
-        7 => {
+        Syscall::List => {
             let buf = unsafe { core::slice::from_raw_parts_mut(a as *mut u8, b) };
             crate::process::filesystem().list(buf)
         }
-
-        // Unknown syscall: return an error value the user can recognize.
-        _ => ERROR,
     }
 }
